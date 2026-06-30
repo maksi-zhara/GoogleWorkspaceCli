@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+usage() {
+    cat <<EOF
+Usage:
+    gdrive file-info <file_name>
+    gdrive file-id <file_name>
+    gdrive mkdir <folder_name> [parent_folder_id]
+EOF
+}
+
+RED='\033[0;31m'
+NC='\033[0m'
+
+need() {
+    command -v "$1" >/dev/null 2>&1 || {
+        printf "${RED}Missing dependency:${NC} $1\n" >&2
+        exit 1
+    }
+}
+
+json_escape() {
+    python -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"
+}
+
+need gws
+need python
+
+cmd="${1:-}"
+
+case "$cmd" in 
+    "file-info")
+        name="${2:-}"
+        echo "${ gws drive files list | jq --arg name "$name" '.files[] | select(.name==$name)' ; }"
+        ;;
+    "file-id")
+        name="${2:-}"
+        echo "${ gws drive files list | jq -r --arg name "$name" '.files[] | select(.name==$name) | .id' ; }"
+        ;;
+esac
+
+
