@@ -5,9 +5,10 @@ set -euo pipefail
 usage() {
     cat <<EOF
 Usage:
-    gdrive file-info <file_name>
-    gdrive file-id <file_name>
+    gdrive --help
     gdrive mkdir <folder_name> [parent_folder_id]
+    gdrive upload <local_path> <drive_path> 
+    gdrive update <local_path> <drive_path> 
 EOF
 }
 
@@ -30,14 +31,165 @@ need python
 
 cmd="${1:-}"
 
+get_file_id_by_path() {
+    target_path="$1"
+    [ -n "$target_path" ] || {
+        printf 'Target path is required\n' >&2
+        usage
+        exit 1
+    }
+        
+    currentParsedPath=""
+    currentParentId=""
+    IFS='/' read -ra parts <<< "$target_path"
+    for part in "${parts[@]}"; do
+        [ -z "$part" ] && continue
+        parents_query=""
+        if [ -n "$currentParentId" ]; then
+            parents_query="\"q\": \"'$currentParentId' in parents and trashed = false\"," 
+        fi
+        if ! result=$(gws drive files list \
+            --params "{
+                $parents_query
+                \"fields\": \"files(id,name)\",
+                \"pageSize\": 1000
+            }" 
+        ); then
+            printf 'Failed to query Google Drive\n' >&2
+            exit 1
+        fi
+        targetId=$(jq -r --arg name "$part" '.files[]? | select(.name==$name) | .id'<<< "$result" ) 
+        if [ -z "$targetId" ]; then
+            printf "Path not found: %s/%s\n" "$currentParsedPath" "$part" >&2
+            exit 1
+        fi
+        currentParsedPath="$currentParsedPath/$part"
+        currentParentId="$targetId"
+     done
+     echo "$currentParentId"
+}
+
 case "$cmd" in 
-    "file-info")
-        name="${2:-}"
-        echo "${ gws drive files list | jq --arg name "$name" '.files[] | select(.name==$name)' ; }"
+    "--help")
+        usage
         ;;
-    "file-id")
+    "mkdir")
         name="${2:-}"
-        echo "${ gws drive files list | jq -r --arg name "$name" '.files[] | select(.name==$name) | .id' ; }"
+        parent="${3:-}"
+
+        [ -n "$name" ] || { usage; exit 1; }
+
+        if [ -n "$parent" ]; then
+            gws drive files create \
+                --json "{\"name\": $(json_escape "$name"), \"mimeType\":\"application/vnd.google-apps.folder\", \"parents\":[\"$parent\"]}" \
+                --params '{"fields": "id,name,mimeType,webViewLink"}'
+            echo "Has parent and its $parent"
+            { exit 0 ; }
+        else 
+            gws drive files create \
+                --json "{\"name\": $(json_escape "$name"), \"mimeType\":\"application/vnd.google-apps.folder\"}" \
+                --params '{"fields": "id,name,mimeType,webViewLink"}'
+        fi
+        ;;
+    "upload")
+            local_path="${2:-}"
+            drive_path="${3:-}"
+
+            [ -n "$local_path" ] || {
+                printf 'Local path is required\n' >&2
+                exit 1
+            }
+
+            [ -f "$local_path" ] || {
+                printf 'Local file not found: %s\n' "$local_path" >&2
+                exit 1
+            }
+
+            if [ -z "$drive_path" ] || [ "$drive_path" = "/" ]; then
+                drive_path="/"
+                drive_name="$(basename "$local_path")"
+            else
+                drive_path="${drive_path%/}"
+
+                drive_name="$(basename "$drive_path")"
+                drive_path="$(dirname "$drive_path")"
+
+                if [ "$drive_path" == "." ]; then
+                    drive_path="/"
+                fi
+            fi
+
+            if ! targetParentId=$(get_file_id_by_path "$drive_path"); then
+                exit 1
+            fi
+            parents_query=""
+            if [ -n "$targetParentId" ]; then
+                parents_query=",\"parents\":[\"$targetParentId\"]" 
+            fi
+            gws drive files create \
+                --upload "$local_path" \
+                --json "{\"name\":$(json_escape "$drive_name") $parents_query}" \
+                --params '{"fields": "id,name,mimeType,webViewLink,parents"}'
+        ;;
+    "update")
+            local_path="${2:-}"
+            drive_path="${3:-}"
+
+            [ -n "$local_path" ] || {
+                printf 'Local path is required\n' >&2
+                exit 1
+            }
+
+            [ -f "$local_path" ] || {
+                printf 'Local file not found: %s\n' "$local_path" >&2
+                exit 1
+            }
+
+            [ -n "$drive_path" ] || {
+                printf 'Local path is required\n' >&2
+                exit 1
+            }
+            if ! drive_target_id=$(get_file_id_by_path "$drive_path"); then
+                exit 1
+            fi
+
+            if [ -z "$drive_target_id" ]; then
+                printf 'Cannot found target drive path id\n' >&2
+                exit 1
+            fi
+            gws drive files update \
+                --params "{\"fileId\": \"$drive_target_id\"}" \
+                --upload "$local_path"
+        ;;
+    "ls")
+        if ! currentParentId=$(get_file_id_by_path "${2:-}"); then
+            exit 1
+        fi
+        parentQuery=""
+        if [ -n "$currentParentId" ]; then
+            parentQuery="\"q\": \"'$currentParentId' in parents and trashed = false\","
+        fi
+        if ! result=$(gws drive files list \
+                --params "{
+                    "$parentQuery"
+                    \"fields\": \"files(id, name, mimeType)\",
+                    \"pageSize\": 1000
+                }"); then
+            printf 'Error getting content from Google Drive' >&2
+            exit 1
+        fi
+        result=$(jq -r '
+            .files[]? | 
+                if .mimeType == "application/vnd.google-apps.folder" then
+                    "[DIR] \(.name)\t\(.id)"
+                else
+                    "[FILE] \(.name)\t\(.id)"
+                end
+        ' <<< "$result")
+        echo "$result"
+        ;;
+    *)
+        usage
         ;;
 esac
 
