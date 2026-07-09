@@ -170,8 +170,8 @@ case "$cmd" in
             parentQuery="\"q\": \"'$currentParentId' in parents and trashed = false\","
         fi
         if ! result=$(gws drive files list \
-                --params "{
-                    "$parentQuery"
+                --params "{ 
+                    $parentQuery
                     \"fields\": \"files(id, name, mimeType)\",
                     \"pageSize\": 1000
                 }"); then
