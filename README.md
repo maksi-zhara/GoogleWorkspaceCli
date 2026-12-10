@@ -1,2 +1,97 @@
 # GoogleWorkspaceCli
-This is wrapper for gws command cli instrument. I found default one is too complicated to use, but cli instrumnet for google services is really good choise for me on linux.
+
+Обёртка над официальным CLI-инструментом [`gws`](https://github.com/googleworkspace/cli) (Google Workspace CLI) для работы с **Google Drive** прямо из терминала Linux.
+
+## Зачем это нужно
+
+Штатный `gws` — мощный, но низкоуровневый: почти все команды работают с файлами и папками по их внутренним **ID**, а параметры передаются громоздкими JSON-строками. Для повседневных задач это неудобно:
+
+```bash
+# родной gws: нужно заранее знать ID папки
+gws drive files create --json '{"name":"report.pdf","parents":["1a2B3c..."]}' --upload ./report.pdf
+```
+
+Этот проект добавляет тонкий слой поверх `gws` и позволяет оперировать **человекочитаемыми путями** вида `/Projects/2026/Reports`, скрывая ручную работу с ID и JSON:
+
+```bash
+# gdrive: просто указываешь путь
+gdrive upload ./report.pdf /Projects/2026/Reports/report.pdf
+```
+
+Основная мотивация автора — на Linux удобно управлять Google-сервисами из командной строки, но дефолтный интерфейс слишком сложен для повседневного использования.
+
+## Возможности
+
+Скрипт `gdrive` (bash) поддерживает:
+
+| Команда | Что делает |
+|---|---|
+| `gdrive --help` | Показать справку |
+| `gdrive ls [path]` | Показать содержимое папки по пути (файлы и директории с их ID) |
+| `gdrive mkdir <folder_name> [parent_folder_id]` | Создать папку, опционально внутри указанной папки по ID |
+| `gdrive upload <local_path> <drive_path>` | Загрузить локальный файл на Drive по указанному пути |
+| `gdrive update <local_path> <drive_path>` | Обновить содержимое существующего файла на Drive |
+
+### Как работают пути
+
+Скрипт сам разбирает путь по сегментам и последовательно ищет ID каждой папки в Google Drive, поэтому тебе не нужно вручную копировать идентификаторы:
+
+```
+/Projects/2026/Reports   →   ищет Projects → 2026 → Reports, возвращает ID конечной папки
+```
+
+- Для `upload` путь указывается **вместе с именем файла** — имя берётся из последнего сегмента, а родительская папка определяется автоматически.
+- Для `update` путь указывает на **существующий файл** на Drive, содержимое которого нужно перезаписать.
+
+### Примеры
+
+```bash
+# посмотреть содержимое корня
+gdrive ls
+
+# посмотреть содержимое конкретной папки
+gdrive ls /Projects/2026
+
+# создать папку в корне
+gdrive mkdir Reports
+
+# создать папку внутри существующей (по её ID)
+gdrive mkdir Reports 1a2B3c4D5e6F7g8H9i
+
+# загрузить файл в /Projects/2026 с сохранением имени
+gdrive upload ./report.pdf /Projects/2026/report.pdf
+
+# загрузить файл в корень
+gdrive upload ./report.pdf /
+
+# перезаписать существующий файл на Drive
+gdrive update ./report.pdf /Projects/2026/report.pdf
+```
+
+## Зависимости
+
+- [`gws`](https://github.com/googleworkspace/cli) — Google Workspace CLI (должен быть установлен и настроен с доступом к твоему Google-аккаунту)
+- `python` — для корректного экранирования строк в JSON
+- `jq` — для разбора ответов API Google Drive
+- `bash`
+
+Проверить наличие `gws` и `python` можно автоматически: скрипт падает с понятной ошибкой, если чего-то не хватает.
+
+## Установка
+
+1. Убедись, что установлены зависимости (`gws`, `python`, `jq`).
+2. Сделай скрипт исполняемым и добавь его в `PATH`:
+
+```bash
+chmod +x gdrive
+sudo cp gdrive /usr/local/bin/gdrive   # или добавь каталог проекта в PATH
+```
+
+3. Настрой авторизацию в `gws` под свой Google-аккаунт (см. документацию `gws`).
+
+## Ограничения и планы
+
+- Пока реализованы только базовые операции с Google Drive (`ls`, `mkdir`, `upload`, `update`).
+- Удаление и перемещение в корзину (**trash** / **delete**) ещё не реализованы.
+- Другие сервисы Google Workspace (Gmail, Calendar, Docs и т.д.) в обёртке пока не покрыты — проект сфокусирован на Drive.
+- Скрипт — тонкая обёртка: сложные сценарии по-прежнему можно делать напрямую через `gws`.
